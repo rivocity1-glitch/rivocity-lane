@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { registerWebPushForCurrentUser } from "../lib/webPushNotifications";
+import { registerWebPushForCurrentUser } from "../../lib/webPushNotifications";
 
 export function PushNotificationButton({ appId }: { appId: "vendor" | "admin" | "lane" }) {
   const [busy, setBusy] = useState(false);
