@@ -1,0 +1,32 @@
+name: Verify central push notifications feature
+
+on:
+  push:
+    branches:
+      - feature/central-push-notifications
+    paths:
+      - src/**
+      - public/**
+      - app.json
+      - package.json
+      - package-lock.json
+      - supabase/**
+      - index.html
+      - vite.config.ts
+      - .github/workflows/verify-central-push.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/central-push-notifications
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.12.0
+          cache: npm
+      - run: npm ci && npm run build
