@@ -15,6 +15,7 @@ declare global {
     RIVOCITY_FIREBASE_CONFIG?: Record<string, string>;
     RIVOCITY_FIREBASE_VAPID_KEY?: string;
     RivoFirebaseMessaging?: RivoMessagingClient;
+    RivoFirebaseMessagingReady?: Promise<void>;
   }
 }
 
@@ -25,7 +26,8 @@ let pendingFidResolve: ((fid: string) => void) | null = null;
 let pendingFidReject: ((error: Error) => void) | null = null;
 let pendingFidTimer: number | null = null;
 
-function getFirebaseMessaging(): RivoMessagingClient {
+async function getFirebaseMessaging(): Promise<RivoMessagingClient> {
+  await window.RivoFirebaseMessagingReady;
   const client = window.RivoFirebaseMessaging;
   const config = window.RIVOCITY_FIREBASE_CONFIG;
   const vapidKey = window.RIVOCITY_FIREBASE_VAPID_KEY;
@@ -69,7 +71,7 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
   if (sessionError) throw sessionError;
   if (!session?.user?.id) throw new Error("Sign in before enabling notifications.");
 
-  const messaging = getFirebaseMessaging();
+  const messaging = await getFirebaseMessaging();
   let permission = Notification.permission;
   if (permission !== "granted") permission = await Notification.requestPermission();
   if (permission !== "granted") return false;
@@ -158,7 +160,7 @@ export async function unregisterWebPushForCurrentUser(appId: RivoWebAppId): Prom
     if (error) throw error;
   }
 
-  const messaging = getFirebaseMessaging();
+  const messaging = await getFirebaseMessaging();
   await messaging.unregister();
   if (fid) localStorage.removeItem(`rivo-fcm-fid-${appId}`);
   foregroundMessageUnsubscribe?.();
