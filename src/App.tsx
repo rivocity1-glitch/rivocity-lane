@@ -5,6 +5,8 @@ import {
 } from "lucide-react";
 import { supabase } from "./lib/supabase";
 import { SessionWorker, Task, PickerProfile } from "./types";
+import { PushNotificationButton } from "./app/components/PushNotificationButton";
+import { registerWebPushForCurrentUser } from "./lib/webPushNotifications";
 
 type Tab = "picks" | "history" | "profile";
 type PickerOrder = { id: string; orderNumber: string; status: string; claimedAt: string | null; claimedWorkerId: string | null; tasks: Task[] };
@@ -371,6 +373,13 @@ export default function App() {
   }, [load]);
 
   useEffect(() => {
+    if (!profile?.authUserId || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    void registerWebPushForCurrentUser("lane").catch((pushError) => {
+      console.warn("Picker Web Push token registration failed:", pushError);
+    });
+  }, [profile?.authUserId]);
+
+  useEffect(() => {
     if (!worker) return;
     const channel = supabase.channel("picker-updates-" + worker.id)
       .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: "vendor_id=eq." + worker.vendorId }, () => void load())
@@ -483,6 +492,7 @@ export default function App() {
   const waitingForVendor = profile.applicationStatus === "approved" && !worker;
   return (
     <div className="app-viewport picker-app-shell text-slate-900">
+      <PushNotificationButton appId="lane" />
       <header className="app-header picker-app-header sticky top-0 z-20 border-b border-slate-200/80 bg-white/95">
         <div className="mx-auto flex h-[4.25rem] w-full max-w-2xl items-center gap-3 px-4 sm:px-6">
           {tab !== "picks" && !applicationPending ? <button type="button" onClick={goBack} aria-label="Back to orders" className="picker-action-button touch-target flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><ArrowLeft size={20} /></button> : null}
