@@ -25,6 +25,7 @@ let activeAuthUserId: string | null = null;
 let pendingFidResolve: ((fid: string) => void) | null = null;
 let pendingFidReject: ((error: Error) => void) | null = null;
 let pendingFidTimer: number | null = null;
+let registrationPromise: Promise<boolean> | null = null;
 
 async function getFirebaseMessaging(): Promise<RivoMessagingClient> {
   await window.RivoFirebaseMessagingReady;
@@ -61,7 +62,15 @@ async function persistFid(fid: string, appId: RivoWebAppId, authUserId: string):
   localStorage.setItem(`rivo-fcm-fid-${appId}`, fid);
 }
 
-export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promise<boolean> {
+export function registerWebPushForCurrentUser(appId: RivoWebAppId): Promise<boolean> {
+  if (registrationPromise) return registrationPromise;
+  registrationPromise = performWebPushRegistration(appId).finally(() => {
+    registrationPromise = null;
+  });
+  return registrationPromise;
+}
+
+async function performWebPushRegistration(appId: RivoWebAppId): Promise<boolean> {
   if (typeof window === "undefined" || !("Notification" in window)
       || !("serviceWorker" in navigator) || !("PushManager" in window)) {
     throw new Error("This browser does not support Web Push.");
@@ -78,6 +87,17 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
 
   const registration = await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
   await navigator.serviceWorker.ready;
+
+  const fidPromise = new Promise<string>((resolve, reject) => {
+    pendingFidResolve = resolve;
+    pendingFidReject = reject;
+    pendingFidTimer = window.setTimeout(() => {
+      pendingFidResolve = null;
+      pendingFidReject = null;
+      pendingFidTimer = null;
+      reject(new Error("Firebase did not return a registration ID. Check the VAPID key and browser support."));
+    }, 15000);
+  });
 
   if (activeAuthUserId !== session.user.id) {
     registrationSubscription?.();
@@ -99,17 +119,6 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
       });
     });
   }
-
-  const fidPromise = new Promise<string>((resolve, reject) => {
-    pendingFidResolve = resolve;
-    pendingFidReject = reject;
-    pendingFidTimer = window.setTimeout(() => {
-      pendingFidResolve = null;
-      pendingFidReject = null;
-      pendingFidTimer = null;
-      reject(new Error("Firebase did not return a registration ID. Check the VAPID key and browser support."));
-    }, 15000);
-  });
 
   try {
     await messaging.register({
