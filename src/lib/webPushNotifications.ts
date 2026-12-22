@@ -2,11 +2,19 @@ import { supabase } from "./supabase";
 
 type RivoWebAppId = "vendor" | "admin" | "lane";
 
+type RivoMessagingClient = {
+  isSupported: boolean;
+  onRegistered: (callback: (fid: string) => void) => () => void;
+  onMessage: (callback: (payload: any) => void) => () => void;
+  register: (options: { vapidKey: string; serviceWorkerRegistration: ServiceWorkerRegistration }) => Promise<void>;
+  unregister: () => Promise<void>;
+};
+
 declare global {
   interface Window {
-    firebase?: any;
     RIVOCITY_FIREBASE_CONFIG?: Record<string, string>;
     RIVOCITY_FIREBASE_VAPID_KEY?: string;
+    RivoFirebaseMessaging?: RivoMessagingClient;
   }
 }
 
@@ -17,20 +25,21 @@ let pendingFidResolve: ((fid: string) => void) | null = null;
 let pendingFidReject: ((error: Error) => void) | null = null;
 let pendingFidTimer: number | null = null;
 
-function getFirebaseMessaging() {
-  const firebase = window.firebase;
+function getFirebaseMessaging(): RivoMessagingClient {
+  const client = window.RivoFirebaseMessaging;
   const config = window.RIVOCITY_FIREBASE_CONFIG;
   const vapidKey = window.RIVOCITY_FIREBASE_VAPID_KEY;
 
-  if (!firebase || !config?.apiKey || config.apiKey.startsWith("REPLACE_")
+  if (!client?.isSupported) {
+    throw new Error("Firebase Web Messaging is not configured or is unsupported in this browser.");
+  }
+  if (!config?.apiKey || config.apiKey.startsWith("REPLACE_")
       || !config.messagingSenderId || config.messagingSenderId.startsWith("REPLACE_")
       || !config.appId || config.appId.startsWith("REPLACE_")
       || !vapidKey || vapidKey.startsWith("REPLACE_")) {
     throw new Error("Firebase Web Messaging is not configured. Add the Firebase Web App config and VAPID public key.");
   }
-
-  if (!firebase.apps?.length) firebase.initializeApp(config);
-  return firebase.messaging();
+  return client;
 }
 
 async function persistFid(fid: string, appId: RivoWebAppId, authUserId: string): Promise<void> {
@@ -61,9 +70,6 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
   if (!session?.user?.id) throw new Error("Sign in before enabling notifications.");
 
   const messaging = getFirebaseMessaging();
-  const supported = await window.firebase.messaging.isSupported();
-  if (!supported) throw new Error("Firebase Messaging is not supported in this browser.");
-
   let permission = Notification.permission;
   if (permission !== "granted") permission = await Notification.requestPermission();
   if (permission !== "granted") return false;
@@ -74,7 +80,7 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
   if (activeAuthUserId !== session.user.id) {
     registrationSubscription?.();
     activeAuthUserId = session.user.id;
-    registrationSubscription = messaging.onRegistered((fid: string) => {
+    registrationSubscription = messaging.onRegistered((fid) => {
       void persistFid(fid, appId, session.user.id).then(() => {
         pendingFidResolve?.(fid);
         pendingFidResolve = null;
@@ -105,7 +111,7 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
 
   try {
     await messaging.register({
-      vapidKey: window.RIVOCITY_FIREBASE_VAPID_KEY,
+      vapidKey: window.RIVOCITY_FIREBASE_VAPID_KEY!,
       serviceWorkerRegistration: registration,
     });
     await fidPromise;
