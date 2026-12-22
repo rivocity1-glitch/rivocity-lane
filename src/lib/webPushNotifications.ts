@@ -77,7 +77,10 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
     });
     notification.onclick = () => {
       window.focus();
-      if (data.action_url) window.location.assign(data.action_url);
+      if (data.action_url) {
+        const target = new URL(data.action_url, window.location.origin);
+        if (target.origin === window.location.origin) window.location.assign(target.href);
+      }
       notification.close();
     };
   });
