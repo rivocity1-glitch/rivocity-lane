@@ -5,8 +5,8 @@ export function PushNotificationButton({ appId }: { appId: "vendor" | "admin" | 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
-  if (typeof window === "undefined" || !("Notification" in window)
-      || Notification.permission === "granted") return null;
+  if (typeof window === "undefined" || !("Notification" in window)) return null;
+  if (Notification.permission === "granted" && localStorage.getItem(`rivo-fcm-fid-${appId}`)) return null;
 
   const enable = async () => {
     setBusy(true);
