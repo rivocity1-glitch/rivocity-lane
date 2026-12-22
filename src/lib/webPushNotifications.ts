@@ -11,6 +11,11 @@ declare global {
 }
 
 let foregroundMessageUnsubscribe: (() => void) | null = null;
+let registrationSubscription: (() => void) | null = null;
+let activeAuthUserId: string | null = null;
+let pendingFidResolve: ((fid: string) => void) | null = null;
+let pendingFidReject: ((error: Error) => void) | null = null;
+let pendingFidTimer: number | null = null;
 
 function getFirebaseMessaging() {
   const firebase = window.firebase;
@@ -26,6 +31,23 @@ function getFirebaseMessaging() {
 
   if (!firebase.apps?.length) firebase.initializeApp(config);
   return firebase.messaging();
+}
+
+async function persistFid(fid: string, appId: RivoWebAppId, authUserId: string): Promise<void> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.user?.id || session.user.id !== authUserId) {
+    throw new Error("The active session changed before the Firebase Installation ID could be saved.");
+  }
+
+  const { error } = await supabase.rpc("register_push_device_token", {
+    p_app_id: appId,
+    p_platform: "web",
+    p_token: fid,
+    p_identifier_type: "fid",
+    p_device_id: navigator.userAgent.slice(0, 240),
+  });
+  if (error) throw error;
+  localStorage.setItem(`rivo-fcm-fid-${appId}`, fid);
 }
 
 export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promise<boolean> {
@@ -49,20 +71,51 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
   const registration = await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
   await navigator.serviceWorker.ready;
 
-  const token = await messaging.getToken({
-    vapidKey: window.RIVOCITY_FIREBASE_VAPID_KEY,
-    serviceWorkerRegistration: registration,
-  });
-  if (!token) throw new Error("Firebase did not return a Web Push token.");
+  if (activeAuthUserId !== session.user.id) {
+    registrationSubscription?.();
+    activeAuthUserId = session.user.id;
+    registrationSubscription = messaging.onRegistered((fid: string) => {
+      void persistFid(fid, appId, session.user.id).then(() => {
+        pendingFidResolve?.(fid);
+        pendingFidResolve = null;
+        pendingFidReject = null;
+        if (pendingFidTimer !== null) window.clearTimeout(pendingFidTimer);
+        pendingFidTimer = null;
+      }).catch((error: unknown) => {
+        const registrationError = error instanceof Error ? error : new Error("Unable to save Firebase Installation ID.");
+        pendingFidReject?.(registrationError);
+        pendingFidResolve = null;
+        pendingFidReject = null;
+        if (pendingFidTimer !== null) window.clearTimeout(pendingFidTimer);
+        pendingFidTimer = null;
+      });
+    });
+  }
 
-  const { error: registerError } = await supabase.rpc("register_push_device_token", {
-    p_app_id: appId,
-    p_platform: "web",
-    p_token: token,
-    p_device_id: navigator.userAgent.slice(0, 240),
+  const fidPromise = new Promise<string>((resolve, reject) => {
+    pendingFidResolve = resolve;
+    pendingFidReject = reject;
+    pendingFidTimer = window.setTimeout(() => {
+      pendingFidResolve = null;
+      pendingFidReject = null;
+      pendingFidTimer = null;
+      reject(new Error("Firebase did not return a registration ID. Check the VAPID key and browser support."));
+    }, 15000);
   });
-  if (registerError) throw registerError;
-  localStorage.setItem(`rivo-fcm-token-${appId}`, token);
+
+  try {
+    await messaging.register({
+      vapidKey: window.RIVOCITY_FIREBASE_VAPID_KEY,
+      serviceWorkerRegistration: registration,
+    });
+    await fidPromise;
+  } catch (error) {
+    if (pendingFidTimer !== null) window.clearTimeout(pendingFidTimer);
+    pendingFidResolve = null;
+    pendingFidReject = null;
+    pendingFidTimer = null;
+    throw error;
+  }
 
   foregroundMessageUnsubscribe?.();
   foregroundMessageUnsubscribe = messaging.onMessage((payload: any) => {
@@ -90,13 +143,21 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
 
 export async function unregisterWebPushForCurrentUser(appId: RivoWebAppId): Promise<void> {
   if (typeof window === "undefined" || !("localStorage" in window)) return;
-  const token = localStorage.getItem(`rivo-fcm-token-${appId}`);
-  if (!token) return;
+  const fid = localStorage.getItem(`rivo-fcm-fid-${appId}`);
+  if (fid) {
+    const { error } = await supabase.rpc("unregister_push_device_token", {
+      p_app_id: appId,
+      p_token: fid,
+    });
+    if (error) throw error;
+  }
 
-  const { error } = await supabase.rpc("unregister_push_device_token", {
-    p_app_id: appId,
-    p_token: token,
-  });
-  if (error) throw error;
-  localStorage.removeItem(`rivo-fcm-token-${appId}`);
+  const messaging = getFirebaseMessaging();
+  await messaging.unregister();
+  if (fid) localStorage.removeItem(`rivo-fcm-fid-${appId}`);
+  foregroundMessageUnsubscribe?.();
+  foregroundMessageUnsubscribe = null;
+  registrationSubscription?.();
+  registrationSubscription = null;
+  activeAuthUserId = null;
 }
