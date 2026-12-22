@@ -1,3 +1,23 @@
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const rawActionUrl = event.notification.data?.action_url || "/";
+  const parsedActionUrl = new URL(rawActionUrl, self.location.origin);
+  const actionUrl = parsedActionUrl.origin === self.location.origin
+    ? parsedActionUrl.href
+    : self.location.origin;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      if ("focus" in client) {
+        await client.focus();
+        if ("navigate" in client) await client.navigate(actionUrl);
+        return;
+      }
+    }
+    await self.clients.openWindow(actionUrl);
+  })());
+});
+
 importScripts("/firebase-config.js");
 importScripts("https://www.gstatic.com/firebasejs/12.0.0/firebase-app-compat.js");
 importScripts("https://www.gstatic.com/firebasejs/12.0.0/firebase-messaging-compat.js");
@@ -21,22 +41,6 @@ try {
 } catch (error) {
   console.warn("RivoCity FCM service worker initialization failed:", error);
 }
-
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  const actionUrl = event.notification.data?.action_url || "/";
-  event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    for (const client of windows) {
-      if ("focus" in client) {
-        await client.focus();
-        if ("navigate" in client && actionUrl) await client.navigate(actionUrl);
-        return;
-      }
-    }
-    await self.clients.openWindow(actionUrl);
-  })());
-});
 
 const CACHE_NAME = "rivocity-lane-v5";
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/pwa-icon.svg"];
