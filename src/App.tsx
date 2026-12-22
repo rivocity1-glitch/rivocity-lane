@@ -6,7 +6,7 @@ import {
 import { supabase } from "./lib/supabase";
 import { SessionWorker, Task, PickerProfile } from "./types";
 import { PushNotificationButton } from "./app/components/PushNotificationButton";
-import { registerWebPushForCurrentUser } from "./lib/webPushNotifications";
+import { registerWebPushForCurrentUser, unregisterWebPushForCurrentUser } from "./lib/webPushNotifications";
 
 type Tab = "picks" | "history" | "profile";
 type PickerOrder = { id: string; orderNumber: string; status: string; claimedAt: string | null; claimedWorkerId: string | null; tasks: Task[] };
@@ -478,6 +478,11 @@ export default function App() {
   }
 
   async function signOut() {
+    try {
+      await unregisterWebPushForCurrentUser("lane");
+    } catch (pushCleanupError) {
+      console.warn("Picker push-token cleanup failed:", pushCleanupError);
+    }
     await supabase.auth.signOut();
     setProfile(null); setWorker(null); setOrders([]); setTasks([]); setHistoryTasks([]);
     setLaneName(null); setAssignedVendor({ name: null, area: null });
