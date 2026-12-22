@@ -62,6 +62,7 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
     p_device_id: navigator.userAgent.slice(0, 240),
   });
   if (registerError) throw registerError;
+  localStorage.setItem(`rivo-fcm-token-${appId}`, token);
 
   foregroundMessageUnsubscribe?.();
   foregroundMessageUnsubscribe = messaging.onMessage((payload: any) => {
@@ -82,4 +83,17 @@ export async function registerWebPushForCurrentUser(appId: RivoWebAppId): Promis
   });
 
   return true;
+}
+
+export async function unregisterWebPushForCurrentUser(appId: RivoWebAppId): Promise<void> {
+  if (typeof window === "undefined" || !("localStorage" in window)) return;
+  const token = localStorage.getItem(`rivo-fcm-token-${appId}`);
+  if (!token) return;
+
+  const { error } = await supabase.rpc("unregister_push_device_token", {
+    p_app_id: appId,
+    p_token: token,
+  });
+  if (error) throw error;
+  localStorage.removeItem(`rivo-fcm-token-${appId}`);
 }
