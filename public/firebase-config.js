@@ -1,7 +1,7 @@
 // Firebase Web Messaging configuration (public client configuration only).
 // This file is loaded by both the page and its service worker.
 self.RIVOCITY_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCsm1x09lnLUKF-W9YsMKHUGK1ZMn9tc",
+  apiKey: "AIzaSyCsm1xi09lnuLKUF-W9YsMKHUGK1ZMn9tc",
   authDomain: "rivocity-cf9d5.firebaseapp.com",
   projectId: "rivocity-cf9d5",
   storageBucket: "rivocity-cf9d5.firebasestorage.app",
