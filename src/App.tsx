@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft, Check, ChevronRight, Clock, Package, UserRound, History,
+  ArrowLeft, Bell, Check, ChevronRight, Clock, Package, UserRound, History,
   LogIn, RefreshCw, MapPin, LogOut, Mail, Phone, MapPinned, Fingerprint, CalendarDays,
 } from "lucide-react";
 import { supabase } from "./lib/supabase";
 import { SessionWorker, Task, PickerProfile } from "./types";
 import { PushNotificationButton } from "./app/components/PushNotificationButton";
+import { Notifications as NotificationsInbox } from "./app/components/Notifications";
 import { registerWebPushForCurrentUser, unregisterWebPushForCurrentUser } from "./lib/webPushNotifications";
 
-type Tab = "picks" | "history" | "profile";
+type Tab = "picks" | "history" | "notifications" | "profile";
 type PickerOrder = { id: string; orderNumber: string; status: string; claimedAt: string | null; claimedWorkerId: string | null; tasks: Task[] };
 type RegistrationDetails = { address: string | null; createdAt: string | null };
 const emptyRegistrationDetails: RegistrationDetails = { address: null, createdAt: null };
@@ -521,16 +522,18 @@ export default function App() {
       </header>
       <main className="mx-auto w-full max-w-2xl px-4 py-5 pb-36 sm:px-6 sm:py-7 sm:pb-36">
         {error ? <div role="alert" className="picker-action-button mb-4 break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
-        {applicationPending || waitingForVendor ? <ApplicationState profile={profile} workerAssigned={Boolean(worker)} detail={error} /> : <>
+        {applicationPending || (waitingForVendor && tab !== "notifications") ? <ApplicationState profile={profile} workerAssigned={Boolean(worker)} detail={error} /> : <>
           {tab === "picks" ? <Picks worker={worker} availableOrders={availableOrders} myOrders={myOrders} laneName={laneName} onClaim={claimOrder} onPick={markPicked} /> : null}
           {tab === "history" ? <HistoryView tasks={historyTasks} completedCount={completedCount} refreshing={refreshing} onRefresh={() => void load(true)} /> : null}
+          {tab === "notifications" ? <NotificationsInbox profileId={profile.id} workerId={worker?.id || null} /> : null}
           {tab === "profile" ? <Profile profile={profile} assignedVendor={assignedVendor} registrationDetails={registrationDetails} itemsPicked={completedCount} ordersWorked={ordersWorked} onAvailability={setAvailability} onRefresh={() => void load(true)} onSignOut={signOut} refreshing={refreshing} /> : null}
         </>}
       </main>
       {!applicationPending ? <nav aria-label="Main navigation" className="bottom-navigation fixed inset-x-0 bottom-0 z-30 border-t bg-white">
-        <div className="mx-auto grid h-16 w-full max-w-2xl grid-cols-3 px-3">
+        <div className="mx-auto grid h-16 w-full max-w-2xl grid-cols-4 px-2">
           <NavButton active={tab === "picks"} icon={<Package size={19} />} label="Orders" onClick={() => setTab("picks")} />
           <NavButton active={tab === "history"} icon={<History size={19} />} label="History" onClick={() => setTab("history")} />
+          <NavButton active={tab === "notifications"} icon={<Bell size={19} />} label="Alerts" onClick={() => setTab("notifications")} />
           <NavButton active={tab === "profile"} icon={<UserRound size={19} />} label="Profile" onClick={() => setTab("profile")} />
         </div>
       </nav> : null}
