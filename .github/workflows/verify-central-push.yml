@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/central-push-notifications
+      - feature/recipient-targeted-notifications
     paths:
       - src/**
       - public/**
