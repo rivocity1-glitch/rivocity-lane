@@ -18,6 +18,7 @@ window.RivoFirebaseMessagingReady = (async () => {
       isSupported,
       onMessage,
       onRegistered,
+      onUnregistered,
       register,
       unregister,
     } = await import("https://www.gstatic.com/firebasejs/12.14.0/firebase-messaging.js");
@@ -28,7 +29,9 @@ window.RivoFirebaseMessagingReady = (async () => {
 
     window.RivoFirebaseMessaging = messaging ? {
       isSupported: true,
+      projectId: app.options.projectId,
       onRegistered: (callback) => onRegistered(messaging, callback),
+      onUnregistered: (callback) => onUnregistered(messaging, callback),
       onMessage: (callback) => onMessage(messaging, callback),
       register: (options) => register(messaging, options),
       unregister: () => unregister(messaging),
