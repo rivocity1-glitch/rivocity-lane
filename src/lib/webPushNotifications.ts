@@ -144,11 +144,14 @@ async function attachForegroundHandler(
       ? data.notification_id
       : undefined;
 
+    const isHighPriority = data.priority === "high";
     const options: NotificationOptions = {
       body,
       icon: "/pwa-icon.svg",
       badge: "/pwa-icon.svg",
       tag: notificationTag,
+      requireInteraction: isHighPriority,
+      silent: false,
       data: { action_url: actionUrl },
     };
 
