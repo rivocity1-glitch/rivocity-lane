@@ -4,6 +4,7 @@ import {
   LogIn, RefreshCw, MapPin, LogOut, Mail, Phone, MapPinned, Fingerprint, CalendarDays,
 } from "lucide-react";
 import { supabase } from "./lib/supabase";
+import { ResetPassword } from "./ResetPassword";
 import { SessionWorker, Task, PickerProfile } from "./types";
 import { PushNotificationButton } from "./app/components/PushNotificationButton";
 import { Notifications as NotificationsInbox } from "./app/components/Notifications";
@@ -136,6 +137,12 @@ function DownloadIcon() {
 
 
 export default function App() {
+  const isRecoveryRoute = () =>
+    window.location.pathname === "/reset-password" ||
+    window.location.hash.includes("type=recovery");
+
+  const [inResetPassword, setInResetPassword] = useState<boolean>(() => isRecoveryRoute());
+  const [startLoginInForgotMode, setStartLoginInForgotMode] = useState(false);
   const [profile, setProfile] = useState<PickerProfile | null>(null);
   const [worker, setWorker] = useState<SessionWorker | null>(null);
   const [orders, setOrders] = useState<PickerOrder[]>([]);
@@ -366,8 +373,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void load();
-    const { data: authListener } = supabase.auth.onAuthStateChange(() => {
+    if (isRecoveryRoute()) {
+      setInResetPassword(true);
+      setLoading(false);
+    } else {
+      void load();
+    }
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setInResetPassword(true);
+        setLoading(false);
+        return;
+      }
+      if (isRecoveryRoute()) return;
       window.setTimeout(() => void load(), 0);
     });
     return () => authListener.subscription.unsubscribe();
@@ -491,8 +509,27 @@ export default function App() {
     setError(null);
   }
 
+  if (inResetPassword) {
+    return (
+      <ResetPassword
+        onComplete={() => {
+          setStartLoginInForgotMode(false);
+          setInResetPassword(false);
+          setProfile(null);
+          window.history.replaceState({}, "", "/");
+        }}
+        onRequestNewLink={() => {
+          setStartLoginInForgotMode(true);
+          setInResetPassword(false);
+          setProfile(null);
+          window.history.replaceState({}, "", "/");
+        }}
+      />
+    );
+  }
+
   if (loading) return <div className="app-viewport flex items-center justify-center px-4 text-center text-sm font-bold text-slate-500">Loading RivoCity Picker…</div>;
-  if (!profile) return <RegisterOrLogin email={email} password={password} setEmail={setEmail} setPassword={setPassword} onSignIn={signIn} signingIn={signingIn} error={error} />;
+  if (!profile) return <RegisterOrLogin email={email} password={password} setEmail={setEmail} setPassword={setPassword} onSignIn={signIn} signingIn={signingIn} error={error} initialForgotMode={startLoginInForgotMode} />;
 
   const applicationPending = profile.applicationStatus !== "approved";
   const waitingForVendor = profile.applicationStatus === "approved" && !worker;
@@ -583,16 +620,72 @@ function OrderCard({ order, claimed, onClaim, onPick }: {
   </article>;
 }
 
-function RegisterOrLogin({ email, password, setEmail, setPassword, onSignIn, signingIn, error }: {
+function RegisterOrLogin({ email, password, setEmail, setPassword, onSignIn, signingIn, error, initialForgotMode = false }: {
   email: string; password: string; setEmail: (value: string) => void;
   setPassword: (value: string) => void; onSignIn: (event: React.FormEvent) => void; signingIn: boolean; error: string | null;
+  initialForgotMode?: boolean;
 }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot">(initialForgotMode ? "forgot" : "login");
+  const [forgotPickerId, setForgotPickerId] = useState("");
+  const [forgotCooldown, setForgotCooldown] = useState(0);
   const [name, setName] = useState(""); const [phone, setPhone] = useState(""); const [city, setCity] = useState("");
   const [locality, setLocality] = useState(""); const [address, setAddress] = useState(""); const [pincode, setPincode] = useState("");
   const [lat, setLat] = useState<number | null>(null); const [lng, setLng] = useState<number | null>(null);
   const [message, setMessage] = useState(""); const [localError, setLocalError] = useState(""); const [submitting, setSubmitting] = useState(false);
   const [showRegistrationReminder, setShowRegistrationReminder] = useState(false);
+
+  useEffect(() => {
+    if (forgotCooldown <= 0) return;
+    const timer = window.setTimeout(() => setForgotCooldown((prev) => prev - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [forgotCooldown]);
+
+  const requestPickerReset = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    setMessage("");
+    setLocalError("");
+    if (submitting || forgotCooldown > 0) return;
+
+    const cleanId = forgotPickerId.trim().toUpperCase();
+    if (!/^PC-[0-9]{4}$/.test(cleanId)) {
+      setLocalError("Enter a valid Picker ID in the format PC-1234.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      // Server-side lookup via dedicated Edge Function so registered emails and Picker ID existence
+      // are NEVER exposed to unauthenticated clients. Does not weaken get_picker_login_email permissions.
+      const { error: fnError } = await supabase.functions.invoke("picker-password-recovery", {
+        body: {
+          picker_login_id: cleanId,
+          redirect_to: `${window.location.origin}/reset-password`,
+        },
+      });
+
+      if (fnError) {
+        const msg = String(fnError.message || "");
+        if (/not found|404|failed to send a request to the edge function/i.test(msg)) {
+          setLocalError(
+            "Self-service Picker ID password recovery requires the server-side picker-password-recovery function to be deployed. Please ask your vendor or RivoCity support to help reset your password."
+          );
+          return;
+        }
+        if (/rate limit|too many/i.test(msg)) {
+          setLocalError("Too many requests. Please wait a minute before trying again.");
+          return;
+        }
+      }
+
+      // Generic non-enumerating success message.
+      setMessage("If an account exists for these details, you'll receive a password reset email.");
+      setForgotCooldown(60);
+    } catch {
+      setLocalError("Unable to reach the recovery service right now. Please try again or contact RivoCity support.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const register = async (event: React.FormEvent) => {
     event.preventDefault(); setMessage(""); setLocalError(""); setShowRegistrationReminder(false);
@@ -655,12 +748,29 @@ function RegisterOrLogin({ email, password, setEmail, setPassword, onSignIn, sig
 
   return <div className="app-viewport flex flex-col items-center justify-center bg-slate-50 px-3 py-6 sm:px-4">
     <InstallAppCard />
-    <form onSubmit={mode === "login" ? onSignIn : register} className="picker-action-button my-auto w-full max-w-md rounded-2xl border bg-white p-4 shadow-sm sm:p-6">
+    <form onSubmit={mode === "login" ? onSignIn : mode === "forgot" ? requestPickerReset : register} className="picker-action-button my-auto w-full max-w-md rounded-2xl border bg-white p-4 shadow-sm sm:p-6">
       <div className="text-2xl font-black">RivoCity <span className="text-emerald-600">Picker</span></div>
-      <p className="mt-1 text-sm text-slate-500">{mode === "login" ? "Worker sign in" : "Register as a Picker"}</p>
+      <p className="mt-1 text-sm text-slate-500">
+        {mode === "login"
+          ? "Worker sign in"
+          : mode === "forgot"
+            ? "Enter your Picker ID (e.g. PC-1234). If an account exists, we'll email a secure reset link to the registered address."
+            : "Register as a Picker"}
+      </p>
       {(error || localError) ? <div role="alert" className="picker-action-button mt-4 break-words rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error || localError}</div> : null}
       {message ? <div role="status" className="picker-action-button mt-4 break-words rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{message}</div> : null}
       {showRegistrationReminder ? <div role="note" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900"><strong>Important:</strong> Take a screenshot of your Picker ID and remember your 4-digit PIN. You will need them to sign in later.</div> : null}
+      {mode === "forgot" ? <>
+        <label className="mt-5 block text-xs font-bold text-slate-600">Picker ID
+          <input value={forgotPickerId} onChange={event => setForgotPickerId(event.target.value.toUpperCase())} type="text" inputMode="text" autoCapitalize="characters" maxLength={7} placeholder="PC-1234" autoComplete="username" required className="picker-action-button form-control mt-1 w-full rounded-xl border px-3" />
+        </label>
+        <button type="submit" disabled={submitting || forgotCooldown > 0} className="picker-action-button touch-button mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 font-black text-white disabled:opacity-60">
+          {submitting ? "Sending…" : forgotCooldown > 0 ? `Resend in ${forgotCooldown}s` : "Send Reset Link"}
+        </button>
+        <button type="button" onClick={() => { setMode("login"); setLocalError(""); setMessage(""); }} className="picker-action-button touch-button mt-2 w-full rounded-xl px-3 text-sm font-bold text-emerald-700">
+          Back to Sign In
+        </button>
+      </> : <>
       {mode === "login" ? <label className="mt-5 block text-xs font-bold text-slate-600">Picker ID
         <input value={email} onChange={event => setEmail(event.target.value.toUpperCase())} type="text" inputMode="text" autoCapitalize="characters" maxLength={7} placeholder="PC-1234" autoComplete="username" required className="picker-action-button form-control mt-1 w-full rounded-xl border px-3" />
       </label> : <>
@@ -679,12 +789,20 @@ function RegisterOrLogin({ email, password, setEmail, setPassword, onSignIn, sig
       <label className="mt-3 block text-xs font-bold text-slate-600">{mode === "login" ? "Password" : "4-digit PIN"}
         <input value={password} maxLength={mode === "login" ? 128 : 4} onChange={event => setPassword(mode === "login" ? event.target.value : event.target.value.slice(0, 4))} type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} required className="picker-action-button form-control mt-1 w-full rounded-xl border px-3" />
       </label>
+      {mode === "login" ? (
+        <div className="mt-2 flex justify-end">
+          <button type="button" onClick={() => { setMode("forgot"); setForgotPickerId(/^PC-[0-9]{4}$/.test(email.trim().toUpperCase()) ? email.trim().toUpperCase() : ""); setLocalError(""); setMessage(""); }} className="text-xs font-bold text-emerald-700 hover:underline">
+            Forgot password?
+          </button>
+        </div>
+      ) : null}
       <button disabled={signingIn || submitting} className="picker-action-button touch-button mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 font-black text-white disabled:opacity-60">
         {mode === "login" ? <><LogIn size={18} />{signingIn ? "Signing in…" : "Sign In"}</> : submitting ? "Submitting…" : "Submit Registration"}
       </button>
       <button type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setLocalError(""); setMessage(""); }} className="picker-action-button touch-button mt-2 w-full rounded-xl px-3 text-sm font-bold text-emerald-700">
         {mode === "login" ? "New Picker? Register here" : "Already registered? Sign in"}
       </button>
+      </>}
     </form>
   </div>;
 }
