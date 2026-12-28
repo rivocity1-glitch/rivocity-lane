@@ -51,11 +51,18 @@ function getSafeSameOriginUrl(rawActionUrl: unknown): string {
   }
 }
 
+function getVapidPublicKey(): string {
+  const envKey = String(import.meta.env.VITE_FIREBASE_VAPID_KEY || "").trim();
+  if (envKey && !envKey.startsWith("REPLACE_")) return envKey;
+  const legacyKey = String(window.RIVOCITY_FIREBASE_VAPID_KEY || "").trim();
+  return legacyKey && !legacyKey.startsWith("REPLACE_") ? legacyKey : "";
+}
+
 async function getFirebaseMessaging(): Promise<RivoMessagingClient> {
   await window.RivoFirebaseMessagingReady;
   const client = window.RivoFirebaseMessaging;
   const config = window.RIVOCITY_FIREBASE_CONFIG;
-  const vapidKey = window.RIVOCITY_FIREBASE_VAPID_KEY;
+  const vapidKey = getVapidPublicKey();
 
   if (!client?.isSupported) {
     throw new Error("Firebase Web Messaging is not configured or is unsupported in this browser.");
@@ -63,8 +70,8 @@ async function getFirebaseMessaging(): Promise<RivoMessagingClient> {
   if (!config?.apiKey || config.apiKey.startsWith("REPLACE_")
       || !config.messagingSenderId || config.messagingSenderId.startsWith("REPLACE_")
       || !config.appId || config.appId.startsWith("REPLACE_")
-      || !vapidKey || vapidKey.startsWith("REPLACE_")) {
-    throw new Error("Firebase Web Messaging is not configured. Add the Firebase Web App config and VAPID public key.");
+      || !vapidKey) {
+    throw new Error("Firebase Web Messaging is not configured. Set VITE_FIREBASE_VAPID_KEY and the Firebase Web App config.");
   }
   if (client.projectId !== config.projectId) {
     throw new Error("Firebase Messaging initialized with a different project than this application.");
@@ -144,11 +151,14 @@ async function attachForegroundHandler(
       ? data.notification_id
       : undefined;
 
+    const isHighPriority = data.priority === "high";
     const options: NotificationOptions = {
       body,
       icon: "/pwa-icon.svg",
       badge: "/pwa-icon.svg",
       tag: notificationTag,
+      requireInteraction: isHighPriority,
+      silent: false,
       data: { action_url: actionUrl },
     };
 
@@ -237,7 +247,7 @@ async function performWebPushRegistration(appId: RivoWebAppId): Promise<boolean>
 
   try {
     await messaging.register({
-      vapidKey: window.RIVOCITY_FIREBASE_VAPID_KEY!,
+      vapidKey: getVapidPublicKey(),
       serviceWorkerRegistration: registration,
     });
     if (fidPromise) await fidPromise;
