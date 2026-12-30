@@ -1,0 +1,53 @@
+RIVOCITY PICKER — OPERATING GUIDE
+Repository: rivocity1-glitch/rivocity-lane
+Branch: main
+Purpose: Worker-facing Picker Progressive Web App (PWA) for store order-item picking.
+
+1. ROLE IN THE PLATFORM
+RivoCity Picker is a focused worker tool. It is not a vendor dashboard or a full order-management system. It lets an authorised store worker see assigned picking tasks and record item-picking progress. The Vendor Portal manages worker assignment and order packing workflow.
+
+2. WORKER ACCESS AND ID
+- A Picker worker must have a Supabase Auth account linked to a matching worker profile/record for the correct vendor.
+- The Picker ID format is intended to be Rpicker-1234 (Rpicker- followed by four digits) when the Picker ID feature is active.
+- Registration uses the configured email/password identity for Supabase Auth; the human-facing Picker ID is used by the supported login flow to resolve the linked auth email.
+- The current registration requirements described for this feature include numeric pincode input (maximum six digits; if supplied, validate six digits) and a required password limited by the feature UI to four characters. Confirm the deployed backend/Auth password policy accepts the chosen value before enabling worker onboarding.
+- Never expose or store a worker's plaintext password in profile records, admin views or logs.
+- A Picker ID should be shown to the worker only after it has been persisted and linked to the profile.
+
+3. WORKER FLOW
+- Worker signs in.
+- Worker sees only tasks assigned to their own worker identity.
+- Each task displays the order reference, product and quantity.
+- Worker checks the physical item and taps Mark Picked.
+- The completed picking task is saved in Supabase and appears in History.
+- Picking totals are derived from completed picking tasks for potential incentive calculations.
+- Realtime updates and refresh keep worker task state aligned with the Vendor Portal.
+
+4. VENDOR FLOW
+- Vendor staff open the Picker section in Vendor Portal.
+- They select an active worker linked to their vendor.
+- They assign one or more order items to that worker.
+- The worker receives the assignment in Picker.
+- The worker records picked status.
+- Vendor Portal reflects the item-level result and continues its explicit packing flow.
+- Picker does not itself manage vendors, stores, departments, restocking or full order lifecycle.
+
+5. DATA AND SECURITY
+- Supabase Auth provides identity; worker profile/vendor linkage determines scope.
+- RLS and approved RPCs must restrict a worker to their own profile and assigned tasks.
+- No service-role key belongs in the PWA.
+- Do not create a worker account without a corresponding vendor-worker association.
+- Do not change order workflow from the Picker client; item picking updates should use the established backend workflow.
+
+6. LOCAL DEVELOPMENT
+Install: npm install
+Run: npm run dev
+Build: npm run build
+Type check: npm run check
+For phone testing on the same Wi-Fi: npm run dev -- --host 0.0.0.0
+Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY. Never expose service-role credentials.
+
+7. READINESS CHECKS
+Before a worker is activated, confirm Auth account, unique Picker ID, worker profile, vendor association and active status. Before live picking, confirm required Supabase migrations and RLS/RPC policies are applied, then test assignment, realtime receipt, Mark Picked, history and vendor-side status reflection.
+
+This guide documents the intended Picker flow. Confirm the Picker ID migration/trigger and four-character password compatibility in the live project before relying on that registration path.
