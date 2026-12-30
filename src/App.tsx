@@ -645,6 +645,7 @@ function OrderCard({ order, claimed, onClaim, onPick, onUnavailable, onPack }: {
 }) {
   const [unavailableTaskId, setUnavailableTaskId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [customReason, setCustomReason] = useState("");
   const [packing, setPacking] = useState(false);
 
   const remaining = order.tasks.filter(task => task.status === "assigned").length;
@@ -688,7 +689,8 @@ function OrderCard({ order, claimed, onClaim, onPick, onUnavailable, onPack }: {
                 <input
                   type="text"
                   aria-label="Other unavailability reason"
-                  onChange={(e) => setReason(e.target.value.trim() ? "Other: " + e.target.value : "Other")}
+                  value={customReason}
+                  onChange={(e) => setCustomReason(e.target.value)}
                   placeholder="Enter the reason"
                   className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs text-slate-900"
                 />
@@ -697,12 +699,13 @@ function OrderCard({ order, claimed, onClaim, onPick, onUnavailable, onPack }: {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!reason.trim() || reason === "Other") return;
-                    onUnavailable(task.id, reason);
+                    if (!reason.trim() || (reason === "Other" && !customReason.trim())) return;
+                    onUnavailable(task.id, reason === "Other" ? "Other: " + customReason.trim() : reason);
                     setReason("");
+                    setCustomReason("");
                     setUnavailableTaskId(null);
                   }}
-                  disabled={!reason.trim() || reason === "Other"}
+                  disabled={!reason.trim() || (reason === "Other" && !customReason.trim())}
                   className="flex-1 rounded-xl bg-amber-500 py-2.5 text-xs font-black text-white disabled:opacity-50"
                 >
                   Confirm Unavailable
