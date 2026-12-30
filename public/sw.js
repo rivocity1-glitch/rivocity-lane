@@ -39,7 +39,7 @@ try {
         icon: "/pwa-icon.svg",
         badge: "/pwa-icon.svg",
         tag: notificationTag,
-        requireInteraction: isHighPriority,
+        requireInteraction: false,
         silent: false,
         data: { action_url: data.action_url || "/" }
       });

@@ -22,6 +22,7 @@ type BeforeInstallPromptEvent = Event & {
 };
 
 let pendingPickerInstallPrompt: BeforeInstallPromptEvent | null = null;
+const ensuredVendorPickerLinks = new Set<string>();
 if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
@@ -212,9 +213,11 @@ export default function App() {
       // Reconcile a missing/inactive worker link on login through the secure RPC.
       if (p.application_status === "approved"
           && p.registration_source === "vendor"
-          && p.created_by_vendor_id) {
+          && p.created_by_vendor_id
+          && !ensuredVendorPickerLinks.has(user.id)) {
         const { error: linkError } = await supabase.rpc("ensure_picker_vendor_link");
         if (linkError) throw linkError;
+        ensuredVendorPickerLinks.add(user.id);
       }
 
       const workerQuery = supabase
@@ -262,12 +265,13 @@ export default function App() {
           .filter(Boolean).join(", ") || null,
       });
 
-      // Active queue deliberately excludes packed/delivered orders.
+      // Active queue includes 'prepared' so Pickers can explicitly confirm packing
+      // after finishing picking (picking complete does NOT auto-pack).
       const { data: orderRows, error: ordersError } = await supabase
         .from("orders")
         .select("id,order_number,order_status,picker_worker_id,picker_claimed_at,created_at")
         .eq("vendor_id", workerRow.vendor_id)
-        .in("order_status", ["accepted", "preparing"])
+        .in("order_status", ["accepted", "preparing", "prepared"])
         .order("created_at", { ascending: true });
       if (ordersError) throw ordersError;
       const activeOrders = orderRows || [];
@@ -281,7 +285,7 @@ export default function App() {
 
       const { data: activeTaskRows, error: activeTasksError } = activeItemIds.length
         ? await supabase.from("order_item_picking_tasks")
-            .select("id,order_item_id,worker_id,quantity,status,assigned_at,picked_at,vendor_id")
+            .select("id,order_item_id,worker_id,quantity,status,resolution_note,resolved_by_role,assigned_at,picked_at,vendor_id")
             .eq("vendor_id", workerRow.vendor_id).in("order_item_id", activeItemIds)
         : { data: [], error: null };
       if (activeTasksError) throw activeTasksError;
@@ -308,7 +312,9 @@ export default function App() {
           orderNumber: order?.order_number || "—", productName: item?.product_name || "Product Item",
           productId: item?.product_id || "", looseQuantity: item?.loose_quantity == null ? null : Number(item.loose_quantity), quantityUnit: item?.quantity_unit || null, laneName: location?.vendor_lanes?.lane_name || null,
           rackName: location?.vendor_racks?.rack_name || null, quantity: Number(row.quantity || 0),
-          status: row.status === "picked" ? "picked" : "assigned",
+          status: row.status === "picked" ? "picked" : row.status === "unavailable" ? "unavailable" : "assigned",
+          resolutionNote: row.resolution_note || null,
+          resolvedByRole: row.resolved_by_role || null,
           assignedAt: row.assigned_at || "", completedAt: row.picked_at || "",
         };
       });
@@ -409,12 +415,14 @@ export default function App() {
 
   const availableOrders = useMemo(() => orders.filter(order =>
     !order.claimedWorkerId
+    && ["accepted", "preparing"].includes(String(order.status || "").toLowerCase())
     && order.tasks.some(task => task.status === "assigned")
-    && order.tasks.every(task => task.status === "picked" || !task.workerId || task.workerId === worker?.id)
+    && order.tasks.every(task => task.status !== "assigned" || !task.workerId || task.workerId === worker?.id)
   ), [orders, worker?.id]);
+  // Keep claimed orders visible through 'prepared' until packing is explicitly confirmed.
   const myOrders = useMemo(() => orders.filter(order =>
     order.claimedWorkerId === worker?.id
-    && order.tasks.some(task => task.status === "assigned")
+    && ["accepted", "preparing", "prepared"].includes(String(order.status || "").toLowerCase())
   ), [orders, worker?.id]);
   const completedCount = historyTasks.reduce((total, task) => total + task.quantity, 0);
   const ordersWorked = new Set(historyTasks.map(task => task.orderNumber)).size;
@@ -447,6 +455,42 @@ export default function App() {
       setError("This item is already picked or the order is assigned to another Picker.");
       return;
     }
+    await load();
+  }
+
+  async function markUnavailable(taskId: string, reason: string) {
+    if (!worker) { setError("Picker worker is not active."); return; }
+    const trimmed = reason.trim();
+    if (!trimmed) { setError("Please enter a short reason (e.g., Out of stock)."); return; }
+    setError(null);
+    const { data: ok, error: resolveError } = await supabase.rpc(
+      "resolve_picker_task_unavailable",
+      { p_task_id: taskId, p_reason: trimmed }
+    );
+    if (resolveError) { setError(resolveError.message); return; }
+    if (ok !== true) {
+      await load();
+      setError("Could not mark this item unavailable. Refresh and check order status.");
+      return;
+    }
+    // Resolve immediately in the UI; refresh the full queue in the background.
+    setTasks(current => current.map(item => item.id === taskId
+      ? { ...item, status: "unavailable", resolutionNote: trimmed }
+      : item));
+    setOrders(current => current.map(order => ({
+      ...order,
+      tasks: order.tasks.map(item => item.id === taskId
+        ? { ...item, status: "unavailable", resolutionNote: trimmed }
+        : item),
+    })));
+    void load();
+  }
+
+  async function confirmPacked(orderId: string) {
+    if (!worker) { setError("Picker worker is not active."); return; }
+    setError(null);
+    const { error: packError } = await supabase.rpc("confirm_order_packed", { p_order_id: orderId });
+    if (packError) { setError(packError.message); return; }
     await load();
   }
 
@@ -560,7 +604,7 @@ export default function App() {
       <main className="mx-auto w-full max-w-2xl px-4 py-5 pb-36 sm:px-6 sm:py-7 sm:pb-36">
         {error ? <div role="alert" className="picker-action-button mb-4 break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
         {applicationPending || (waitingForVendor && tab !== "notifications") ? <ApplicationState profile={profile} workerAssigned={Boolean(worker)} detail={error} /> : <>
-          {tab === "picks" ? <Picks worker={worker} availableOrders={availableOrders} myOrders={myOrders} laneName={laneName} onClaim={claimOrder} onPick={markPicked} /> : null}
+          {tab === "picks" ? <Picks worker={worker} availableOrders={availableOrders} myOrders={myOrders} laneName={laneName} onClaim={claimOrder} onPick={markPicked} onUnavailable={markUnavailable} onPack={confirmPacked} /> : null}
           {tab === "history" ? <HistoryView tasks={historyTasks} completedCount={completedCount} refreshing={refreshing} onRefresh={() => void load(true)} /> : null}
           {tab === "notifications" ? <NotificationsInbox profileId={profile.id} workerId={worker?.id || null} /> : null}
           {tab === "profile" ? <Profile profile={profile} assignedVendor={assignedVendor} registrationDetails={registrationDetails} itemsPicked={completedCount} ordersWorked={ordersWorked} onAvailability={setAvailability} onRefresh={() => void load(true)} onSignOut={signOut} refreshing={refreshing} /> : null}
@@ -580,43 +624,130 @@ export default function App() {
 
 
 
-function Picks({ worker, availableOrders, myOrders, laneName, onClaim, onPick }: {
+function Picks({ worker, availableOrders, myOrders, laneName, onClaim, onPick, onUnavailable, onPack }: {
   worker: SessionWorker | null; availableOrders: PickerOrder[]; myOrders: PickerOrder[]; laneName: string | null;
-  onClaim: (id: string) => void; onPick: (id: string) => void;
+  onClaim: (id: string) => void; onPick: (id: string) => void; onUnavailable: (id: string, reason: string) => void; onPack: (id: string) => void;
 }) {
   return <section className="space-y-5">
     <div><p className="text-sm text-slate-500">Order queue</p><h1 className="break-words text-2xl font-black">{worker?.name || "RivoCity Picker"}</h1>
-      <p className="mt-1 text-sm text-slate-500">{myOrders.length ? "Complete your current order before taking another." : "Claim one complete order, then pick every item in it."}</p>
+      <p className="mt-1 text-sm text-slate-500">{myOrders.length ? "Finish picking and confirm packing before claiming another order." : "Claim one complete order, pick every item, then confirm packing."}</p>
       {laneName ? <p className="mt-1 text-xs font-bold text-emerald-700">Usual Lane: {laneName}</p> : null}
     </div>
     {myOrders.length > 0 ? <div className="space-y-4"><div className="text-xs font-black uppercase tracking-wider text-emerald-700">My current order</div>
-      {myOrders.map(order => <OrderCard key={order.id} order={order} claimed onClaim={onClaim} onPick={onPick} />)}
+      {myOrders.map(order => <OrderCard key={order.id} order={order} claimed onClaim={onClaim} onPick={onPick} onUnavailable={onUnavailable} onPack={onPack} />)}
     </div> : <div className="space-y-4"><div className="text-xs font-black uppercase tracking-wider text-slate-500">Available orders</div>
-      {availableOrders.length ? availableOrders.map(order => <OrderCard key={order.id} order={order} claimed={false} onClaim={onClaim} onPick={onPick} />) :
+      {availableOrders.length ? availableOrders.map(order => <OrderCard key={order.id} order={order} claimed={false} onClaim={onClaim} onPick={onPick} onUnavailable={onUnavailable} onPack={onPack} />) :
         <div className="picker-action-button rounded-2xl border bg-white p-6 text-center text-sm text-slate-500">No complete orders are waiting for a Picker.</div>}
     </div>}
   </section>;
 }
 
-function OrderCard({ order, claimed, onClaim, onPick }: {
+function OrderCard({ order, claimed, onClaim, onPick, onUnavailable, onPack }: {
   order: PickerOrder; claimed: boolean; onClaim: (id: string) => void; onPick: (id: string) => void;
+  onUnavailable: (id: string, reason: string) => void; onPack: (id: string) => void;
 }) {
-  const remaining = order.tasks.filter(task => task.status !== "picked").length;
+  const [unavailableTaskId, setUnavailableTaskId] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [customReason, setCustomReason] = useState("");
+  const [packing, setPacking] = useState(false);
+
+  const remaining = order.tasks.filter(task => task.status === "assigned").length;
   const done = order.tasks.length - remaining;
+  const readyToPack = order.tasks.length > 0 && remaining === 0;
+
   return <article className="picker-action-button min-w-0 rounded-2xl border bg-white p-3 shadow-sm sm:p-4">
     <div className="flex items-start justify-between gap-3"><div className="min-w-0">
       <div className="break-words text-xs font-black uppercase text-emerald-700">Order {order.orderNumber}</div>
-      <h2 className="mt-1 text-lg font-black">{remaining === 0 && order.tasks.length ? "Order picked" : "Pick complete order"}</h2>
-      <p className="mt-1 text-sm text-slate-500">{done}/{order.tasks.length} items picked</p>
-    </div><div className="picker-action-button shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-black uppercase">{order.status}</div></div>
+      <h2 className="mt-1 text-lg font-black">{readyToPack ? "Ready to pack" : "Pick complete order"}</h2>
+      <p className="mt-1 text-sm text-slate-500">{done}/{order.tasks.length} items resolved</p>
+    </div><div className={`picker-action-button shrink-0 rounded-full px-2.5 py-1 text-[10px] font-black uppercase ${readyToPack ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{order.status}</div></div>
     {!claimed ? <button type="button" onClick={() => onClaim(order.id)} className="picker-action-button touch-button mt-4 w-full rounded-xl bg-emerald-600 py-3.5 font-black text-white hover:bg-emerald-700">Claim This Order <ChevronRight size={18} className="ml-1 inline" /></button> :
       <div className="mt-4 space-y-2">{order.tasks.map(task => <div id={"picker-task-" + task.id} key={task.id} className="picker-action-button min-w-0 rounded-xl border bg-slate-50 p-3">
         <div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1">
-          <p className="break-words font-bold">{task.productName}</p><p className="mt-1 text-xs text-slate-500">{task.looseQuantity !== null && task.looseQuantity !== undefined ? "Pick measured quantity:" : "Quantity:"} <b className="text-slate-900">{task.looseQuantity !== null && task.looseQuantity !== undefined ? `${task.looseQuantity} ${task.quantityUnit || ""}`.trim() : task.quantity}</b></p>
+          <p className="break-words font-bold">{task.productName}</p>
+          <p className="mt-1 text-xs text-slate-500">{task.looseQuantity !== null && task.looseQuantity !== undefined ? "Pick measured quantity:" : "Quantity:"} <b className="text-slate-900">{task.looseQuantity !== null && task.looseQuantity !== undefined ? `${task.looseQuantity} ${task.quantityUnit || ""}`.trim() : task.quantity}</b></p>
           {task.laneName || task.rackName ? <p className="mt-1 break-words text-xs font-bold text-emerald-700">Location: {task.laneName || "Store"}{task.rackName ? " → " + task.rackName : ""}</p> : <p className="mt-1 text-xs text-slate-500">No shelf location configured.</p>}
-        </div>{task.status === "picked" ? <Check className="shrink-0 text-emerald-600" size={20} /> : <Clock className="shrink-0 text-slate-300" size={20} />}</div>
-        {task.status !== "picked" ? <button type="button" onClick={() => onPick(task.id)} className="picker-action-button touch-button mt-3 w-full rounded-xl bg-emerald-600 py-3 font-black text-white hover:bg-emerald-700">Mark Picked <ChevronRight size={17} className="ml-1 inline" /></button> : null}
-      </div>)}</div>}
+          {task.status === "unavailable" ? <p className="mt-1 text-xs font-semibold text-amber-700">Unavailable{task.resolutionNote ? `: ${task.resolutionNote}` : ""}</p> : null}
+        </div>{task.status === "picked" ? <Check className="shrink-0 text-emerald-600" size={20} /> : task.status === "unavailable" ? <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">N/A</span> : <Clock className="shrink-0 text-slate-300" size={20} />}</div>
+        {task.status === "assigned" ? (
+          unavailableTaskId === task.id ? (
+            <div className="mt-3 space-y-2">
+              <label className="block text-xs font-bold text-slate-700">
+                Reason for unavailability
+                <select
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-amber-300 bg-white px-3 py-3 text-sm text-slate-900"
+                >
+                  <option value="">Select a reason</option>
+                  <option value="Out of stock">Out of stock</option>
+                  <option value="Damaged / Breakage">Damaged / Breakage</option>
+                  <option value="Expired">Expired</option>
+                  <option value="Missing item">Missing item</option>
+                  <option value="Shelf discrepancy">Shelf discrepancy</option>
+                  <option value="Other">Other</option>
+                </select>
+              </label>
+              {reason === "Other" ? (
+                <input
+                  type="text"
+                  aria-label="Other unavailability reason"
+                  value={customReason}
+                  onChange={(e) => setCustomReason(e.target.value)}
+                  placeholder="Enter the reason"
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs text-slate-900"
+                />
+              ) : null}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!reason.trim() || (reason === "Other" && !customReason.trim())) return;
+                    onUnavailable(task.id, reason === "Other" ? "Other: " + customReason.trim() : reason);
+                    setReason("");
+                    setCustomReason("");
+                    setUnavailableTaskId(null);
+                  }}
+                  disabled={!reason.trim() || (reason === "Other" && !customReason.trim())}
+                  className="flex-1 rounded-xl bg-amber-500 py-2.5 text-xs font-black text-white disabled:opacity-50"
+                >
+                  Confirm Unavailable
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setUnavailableTaskId(null); setReason(""); }}
+                  className="rounded-xl border px-3 py-2.5 text-xs font-bold text-slate-600"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={() => onPick(task.id)} className="picker-action-button touch-button flex-1 rounded-xl bg-emerald-600 py-3 font-black text-white hover:bg-emerald-700">Mark Picked <ChevronRight size={17} className="ml-1 inline" /></button>
+              <button type="button" onClick={() => setUnavailableTaskId(task.id)} className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-3 text-xs font-bold text-amber-800 hover:bg-amber-100">Unavailable</button>
+            </div>
+          )
+        ) : null}
+      </div>)}
+      {readyToPack ? (
+        <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+          <p className="text-xs font-bold text-emerald-800">All items resolved — order is marked Prepared.</p>
+          <p className="mt-0.5 text-[11px] text-emerald-700">Confirm packing only after all items are physically packed and sealed.</p>
+          <button
+            type="button"
+            disabled={packing}
+            onClick={() => {
+              setPacking(true);
+              Promise.resolve(onPack(order.id)).finally(() => setPacking(false));
+            }}
+            className="picker-action-button touch-button mt-3 w-full rounded-xl bg-[#0D0D0D] py-3 font-black text-white hover:bg-emerald-700 disabled:opacity-60"
+          >
+            {packing ? "Confirming…" : "Confirm Order Packed"}
+          </button>
+        </div>
+      ) : null}
+      </div>}
   </article>;
 }
 
