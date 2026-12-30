@@ -470,7 +470,17 @@ export default function App() {
       setError("Could not mark this item unavailable. Refresh and check order status.");
       return;
     }
-    await load();
+    // Resolve immediately in the UI; refresh the full queue in the background.
+    setTasks(current => current.map(item => item.id === taskId
+      ? { ...item, status: "unavailable", resolutionNote: trimmed }
+      : item));
+    setOrders(current => current.map(order => ({
+      ...order,
+      tasks: order.tasks.map(item => item.id === taskId
+        ? { ...item, status: "unavailable", resolutionNote: trimmed }
+        : item),
+    })));
+    void load();
   }
 
   async function confirmPacked(orderId: string) {
@@ -658,22 +668,41 @@ function OrderCard({ order, claimed, onClaim, onPick, onUnavailable, onPack }: {
         {task.status === "assigned" ? (
           unavailableTaskId === task.id ? (
             <div className="mt-3 space-y-2">
-              <input
-                type="text"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Reason (e.g., Out of stock, damaged)"
-                className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs text-slate-900"
-              />
+              <label className="block text-xs font-bold text-slate-700">
+                Reason for unavailability
+                <select
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-amber-300 bg-white px-3 py-3 text-sm text-slate-900"
+                >
+                  <option value="">Select a reason</option>
+                  <option value="Out of stock">Out of stock</option>
+                  <option value="Damaged / Breakage">Damaged / Breakage</option>
+                  <option value="Expired">Expired</option>
+                  <option value="Missing item">Missing item</option>
+                  <option value="Shelf discrepancy">Shelf discrepancy</option>
+                  <option value="Other">Other</option>
+                </select>
+              </label>
+              {reason === "Other" ? (
+                <input
+                  type="text"
+                  aria-label="Other unavailability reason"
+                  onChange={(e) => setReason(e.target.value.trim() ? "Other: " + e.target.value : "Other")}
+                  placeholder="Enter the reason"
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs text-slate-900"
+                />
+              ) : null}
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => {
+                    if (!reason.trim() || reason === "Other") return;
                     onUnavailable(task.id, reason);
                     setReason("");
                     setUnavailableTaskId(null);
                   }}
-                  disabled={!reason.trim()}
+                  disabled={!reason.trim() || reason === "Other"}
                   className="flex-1 rounded-xl bg-amber-500 py-2.5 text-xs font-black text-white disabled:opacity-50"
                 >
                   Confirm Unavailable
