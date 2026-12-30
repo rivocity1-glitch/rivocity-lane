@@ -22,6 +22,7 @@ type BeforeInstallPromptEvent = Event & {
 };
 
 let pendingPickerInstallPrompt: BeforeInstallPromptEvent | null = null;
+const ensuredVendorPickerLinks = new Set<string>();
 if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
@@ -212,9 +213,11 @@ export default function App() {
       // Reconcile a missing/inactive worker link on login through the secure RPC.
       if (p.application_status === "approved"
           && p.registration_source === "vendor"
-          && p.created_by_vendor_id) {
+          && p.created_by_vendor_id
+          && !ensuredVendorPickerLinks.has(user.id)) {
         const { error: linkError } = await supabase.rpc("ensure_picker_vendor_link");
         if (linkError) throw linkError;
+        ensuredVendorPickerLinks.add(user.id);
       }
 
       const workerQuery = supabase
