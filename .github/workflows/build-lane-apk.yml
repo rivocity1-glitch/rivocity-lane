@@ -55,6 +55,29 @@ jobs:
           RIVO_LANE_STORE_PASSWORD=$STORE_PASSWORD
           RIVO_LANE_KEY_PASSWORD=$KEY_PASSWORD
           EOF
+      - name: Apply Android release signing configuration
+        working-directory: android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle")
+          s = p.read_text()
+          signing = """
+              signingConfigs {
+                  release {
+                      storeFile file("rider-upload.jks")
+                      storePassword project.findProperty("RIVO_LANE_STORE_PASSWORD")
+                      keyAlias "rider-upload"
+                      keyPassword project.findProperty("RIVO_LANE_KEY_PASSWORD")
+                  }
+              }
+          """
+          if "signingConfigs {" not in s:
+              s = s.replace("    buildTypes {", signing + "\\n    buildTypes {", 1)
+          if "signingConfig signingConfigs.release" not in s:
+              s = s.replace("        release {", "        release {\\n            signingConfig signingConfigs.release", 1)
+          p.write_text(s)
+          PY
       - name: Build signed release APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleRelease
