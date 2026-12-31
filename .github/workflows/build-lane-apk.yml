@@ -1,4 +1,4 @@
-name: Build RivoCity Lane APK
+name: Build RivoCity Lane Release APK
 
 on:
   workflow_dispatch:
@@ -33,13 +33,35 @@ jobs:
         run: npx cap add android
       - name: Sync web assets
         run: npx cap sync android
-      - name: Build debug APK
+      - name: Decode release keystore
+        env:
+          LANE_KEYSTORE_BASE64: ${{ secrets.RIVO_LANE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$LANE_KEYSTORE_BASE64" ]; then
+            echo "Missing GitHub Actions secret: RIVO_LANE_KEYSTORE_BASE64"
+            exit 1
+          fi
+          echo "$LANE_KEYSTORE_BASE64" | base64 --decode > android/app/rider-upload.jks
+      - name: Configure release signing
+        env:
+          STORE_PASSWORD: ${{ secrets.RIVO_LANE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RIVO_LANE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Missing release signing password secrets."
+            exit 1
+          fi
+          cat >> android/gradle.properties <<EOF
+          RIVO_LANE_STORE_PASSWORD=$STORE_PASSWORD
+          RIVO_LANE_KEY_PASSWORD=$KEY_PASSWORD
+          EOF
+      - name: Build signed release APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug
-      - name: Upload APK
+        run: chmod +x gradlew && ./gradlew assembleRelease
+      - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: rivocity-lane-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: rivocity-lane-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
