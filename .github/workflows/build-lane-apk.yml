@@ -73,9 +73,9 @@ jobs:
               }
           """
           if "signingConfigs {" not in s:
-              s = s.replace("    buildTypes {", signing + "\\n    buildTypes {", 1)
+              s = s.replace("    buildTypes {", signing + "\n    buildTypes {", 1)
           if "signingConfig signingConfigs.release" not in s:
-              s = s.replace("        release {", "        release {\\n            signingConfig signingConfigs.release", 1)
+              s = s.replace("        release {", "        release {\n            signingConfig signingConfigs.release", 1)
           p.write_text(s)
           PY
       - name: Build signed release APK
